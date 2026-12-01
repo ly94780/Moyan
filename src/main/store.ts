@@ -10,6 +10,17 @@ import {
   type WorkspaceData,
 } from '../shared/types';
 import { atomicWrite, decodeMarkdown, digest, encodeMarkdown, fileDigest } from './files';
+import { isMarkdownPath } from './open-arguments';
+
+interface SessionTab {
+  path: string | null;
+  name: string;
+}
+interface TabSession {
+  schema: 1;
+  tabs: SessionTab[];
+  active: number;
+}
 
 export interface RecordData {
   document: DocumentData;
@@ -75,8 +86,8 @@ export class DocumentStore {
   async initialize() {
     await mkdir(this.directory, { recursive: true });
   }
-  newDocument(): DocumentData {
-    let name = '未命名.md';
+  newDocument(restoredName?: string): DocumentData {
+    let name = restoredName ?? '未命名.md';
     let number = 2;
     while (this.documents.some((document) => document.name === name))
       name = `未命名 ${number++}.md`;
@@ -292,6 +303,34 @@ export class DocumentStore {
       return records;
     } catch {
       return [];
+    }
+  }
+  async saveSession() {
+    const retained = this.documents.filter((d) => d.path || !isDocumentDirty(d));
+    const session: TabSession = {
+      schema: 1,
+      tabs: retained.map(({ path, name }) => ({ path, name })),
+      active: retained.findIndex((d) => d.id === this.activeId),
+    };
+    await atomicWrite(path.join(this.directory, 'tabs.json'), Buffer.from(JSON.stringify(session)));
+  }
+  async readSession(): Promise<TabSession | null> {
+    try {
+      const session = JSON.parse(await readFile(path.join(this.directory, 'tabs.json'), 'utf8'));
+      if (session?.schema !== 1 || !Array.isArray(session.tabs)) return null;
+      const valid = session.tabs.every(
+        (tab: Partial<SessionTab> | null) =>
+          tab &&
+          typeof tab.name === 'string' &&
+          (tab.path === null
+            ? /^未命名(?: \d+)?\.md$/.test(tab.name)
+            : typeof tab.path === 'string' &&
+              path.isAbsolute(tab.path) &&
+              isMarkdownPath(tab.path)),
+      );
+      return valid ? session : null;
+    } catch {
+      return null;
     }
   }
   async readPreferences() {

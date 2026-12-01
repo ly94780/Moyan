@@ -10,7 +10,7 @@ import {
 } from 'electron';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { DocumentStore, canonicalTarget } from './store';
+import { DocumentStore, canonicalTarget, type RecordData } from './store';
 import { resolveImage } from './files';
 import { closeDocumentGroup } from './close-documents';
 import { filesFromCommandLine, isMarkdownPath } from './open-arguments';
@@ -180,18 +180,6 @@ async function createWindow() {
     });
   };
   let recovery = await store.readRecovery();
-  handle('document:bootstrap', async (): Promise<Bootstrap> => ({
-    preferences: await store.readPreferences(),
-    workspace: store.workspace,
-    recovery: recovery.length ? { names: recovery.map((r) => r.document.name) } : null,
-  }));
-  handle('document:recovery', async (restore) => {
-    if (typeof restore !== 'boolean' || !recovery.length) return store.workspace;
-    if (restore) recovery.forEach((record) => store.add(record));
-    else await store.clearRecovery();
-    recovery = [];
-    return store.workspace;
-  });
   handle('document:new', () => (!recovery.length ? store.newDocument() : null));
   const openPaths = async (paths: unknown): Promise<OpenResult> => {
     const opened = new Map<string, import('../shared/types').DocumentData>();
@@ -244,6 +232,48 @@ async function createWindow() {
       issues: [...new Set(issues)],
     };
   };
+  let sessionReady = false;
+  async function restoreSession(drafts: RecordData[] = []): Promise<OpenResult> {
+    const issues: string[] = [];
+    if (!sessionReady && !recovery.length) {
+      const session = await store.readSession();
+      const byFile = new Map(drafts.map((r) => [r.document.path ?? r.document.name, r]));
+      let selected: string | undefined;
+      for (const [index, tab] of (session?.tabs ?? []).entries()) {
+        const key = tab.path ?? tab.name;
+        const draft = byFile.get(key);
+        let id: string | undefined;
+        if (draft) {
+          store.add(draft);
+          byFile.delete(key);
+          id = draft.document.id;
+        } else if (tab.path) {
+          const result = await openPaths([tab.path]);
+          issues.push(...result.issues);
+          id = result.documents[0]?.id;
+        } else {
+          id = store.newDocument(tab.name).id;
+        }
+        if (index === session?.active) selected = id;
+      }
+      for (const draft of byFile.values()) store.add(draft);
+      if (selected) store.activate(selected);
+      sessionReady = true;
+    }
+    return { ...store.workspace, issues };
+  }
+  handle('document:bootstrap', async (): Promise<Bootstrap> => ({
+    preferences: await store.readPreferences(),
+    workspace: await restoreSession(),
+    recovery: recovery.length ? { names: recovery.map((r) => r.document.name) } : null,
+  }));
+  handle('document:recovery', async (restore) => {
+    if (typeof restore !== 'boolean' || !recovery.length) return { ...store.workspace, issues: [] };
+    const drafts = restore ? recovery : [];
+    if (!restore) await store.clearRecovery();
+    recovery = [];
+    return restoreSession(drafts);
+  });
   handle('document:open', async () => {
     if (recovery.length) return { documents: [], activeId: store.activeId, issues: [] };
     // Choose first: cancelling the dialog must not discard current edits.
@@ -362,7 +392,10 @@ async function createWindow() {
         try {
           if (await canExit()) {
             // Keep all drafts until every tab's close decision has been accepted.
-            if (!recovery.length) await store.clearRecovery();
+            if (sessionReady) {
+              await store.saveSession();
+              await store.clearRecovery();
+            }
             closing = true;
             window.close();
           }

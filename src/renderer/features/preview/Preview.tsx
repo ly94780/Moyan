@@ -1,12 +1,13 @@
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import styles from '../../styles/App.module.css';
 interface Props {
   html: string;
   size: number;
   onError(message: string): void;
 }
-export function Preview({ html, size, onError }: Props) {
+export const Preview = memo(function Preview({ html, size, onError }: Props) {
   const root = useRef<HTMLElement>(null);
+  const markup = useMemo(() => ({ __html: html }), [html]);
   useEffect(() => {
     const article = root.current;
     if (!article) return;
@@ -74,7 +75,7 @@ export function Preview({ html, size, onError }: Props) {
       ref={root}
       className={styles.markdown}
       style={{ fontSize: size }}
-      dangerouslySetInnerHTML={{ __html: html }}
+      dangerouslySetInnerHTML={markup}
     />
   );
-}
+});

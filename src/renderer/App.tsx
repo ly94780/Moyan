@@ -48,6 +48,8 @@ import {
 } from '../shared/types';
 import { Editor, type EditorHandle } from './features/editor/Editor';
 import { Preview } from './features/preview/Preview';
+import { Outline } from './features/preview/Outline';
+import { ReadingSearch } from './features/preview/ReadingSearch';
 import { renderMarkdown, type Rendered } from './features/preview/markdown';
 import type { RenderResponse } from './features/preview/worker';
 import styles from './styles/App.module.css';
@@ -88,6 +90,17 @@ export function App() {
   const settingsDialog = useRef<HTMLDialogElement>(null);
   const recoveryDialog = useRef<HTMLDialogElement>(null);
   const previewScroll = useRef<HTMLDivElement>(null);
+  const [readSearch, setReadSearch] = useState(false);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const findOrigin = useRef<HTMLElement | null>(null);
+  const closeReadSearch = useCallback(() => {
+    setReadSearch(false);
+    const target = findOrigin.current;
+    (target?.isConnected && target !== window.document.body
+      ? target
+      : previewScroll.current
+    )?.focus({ preventScroll: true });
+  }, []);
   const restoringPreview = useRef(false);
   const tabViews = useRef(
     new Map<string, { mode: Mode; cursor: { line: number; column: number }; scroll: number }>(),
@@ -143,6 +156,7 @@ export function App() {
       return;
     }
     if (previous?.id !== value?.id) {
+      setReadSearch(false);
       editor.current?.capture();
       restoringPreview.current = true;
     }
@@ -213,6 +227,7 @@ export function App() {
         data.workspace.documents.forEach((d) => putDocument(d));
         replaceDocument(documentsRef.current.find((d) => d.id === data.workspace.activeId) ?? null);
         setRecovery(data.recovery);
+        if (data.workspace.issues.length) notify(data.workspace.issues.slice(0, 3).join(' '));
         setReady(true);
       })
       .catch((error: Error) => notify(error.message));
@@ -357,6 +372,7 @@ export function App() {
     [putDocument, setFailed],
   );
   const selectMode = useCallback((next: Mode) => {
+    setReadSearch(false);
     const current = documentRef.current;
     if (current && modeRef.current !== 'edit')
       tabViews.current.set(current.id, {
@@ -483,11 +499,27 @@ export function App() {
       .then(unwrap)
       .catch((error: Error) => notify(error.message));
   };
-  const find = useCallback(() => {
-    if (!documentRef.current) return;
-    if (mode === 'read') setMode('edit');
-    setTimeout(() => editor.current?.search(), 0);
-  }, [mode]);
+  const find = useCallback(
+    (replace = false) => {
+      if (!documentRef.current) return;
+      if (mode === 'read' && !replace) {
+        if (searchInput.current) {
+          searchInput.current.focus();
+          searchInput.current.select();
+        } else {
+          findOrigin.current = window.document.activeElement as HTMLElement | null;
+          setReadSearch(true);
+        }
+        return;
+      }
+      if (mode === 'read') {
+        setReadSearch(false);
+        setMode('edit');
+      }
+      setTimeout(() => editor.current?.search(), 0);
+    },
+    [mode],
+  );
   useEffect(() => {
     const keyboard = (event: KeyboardEvent) => {
       if (
@@ -522,7 +554,7 @@ export function App() {
         }, 0);
       }
       if (key === 's' && documentRef.current) void save(event.shiftKey);
-      if (key === 'f' || key === 'h') find();
+      if (key === 'f' || key === 'h') find(key === 'h');
       if (key === 'p' && documentRef.current)
         selectMode(({ read: 'edit', edit: 'split', split: 'read' } as const)[mode]);
     };
@@ -694,7 +726,7 @@ export function App() {
           </div>
         )}
         <div className={styles.toolbarRight}>
-          <button disabled={!document} onClick={find} title="查找 Ctrl+F" aria-label="查找">
+          <button disabled={!document} onClick={() => find()} title="查找 Ctrl+F" aria-label="查找">
             <Search size={15} />
           </button>
           <button
@@ -791,34 +823,19 @@ export function App() {
               </span>
             </div>
             {document ? (
-              <nav aria-label="文章目录">
-                {rendered.headings.length ? (
-                  rendered.headings.map((heading) => (
-                    <button
-                      key={heading.id}
-                      style={{ paddingLeft: 14 + (heading.depth - 1) * 12 }}
-                      onClick={() => {
-                        if (mode === 'edit') setMode('read');
-                        setTimeout(
-                          () =>
-                            window.document
-                              .getElementById(heading.id)
-                              ?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
-                          180,
-                        );
-                      }}
-                    >
-                      {heading.text || '无标题'}
-                    </button>
-                  ))
-                ) : (
-                  <p className={styles.outlineEmpty}>
-                    使用 # 创建标题
-                    <br />
-                    让思路井然有序
-                  </p>
-                )}
-              </nav>
+              <Outline
+                headings={rendered.headings}
+                scroll={previewScroll}
+                reading={mode !== 'edit'}
+                onJump={(id) => {
+                  if (mode === 'edit') selectMode('read');
+                  requestAnimationFrame(() =>
+                    window.document
+                      .getElementById(id)
+                      ?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+                  );
+                }}
+              />
             ) : (
               <div className={styles.startNav}>
                 <div>
@@ -944,6 +961,14 @@ export function App() {
                   aria-label="Markdown 预览"
                   hidden={mode === 'edit'}
                 >
+                  {readSearch && mode === 'read' && (
+                    <ReadingSearch
+                      input={searchInput}
+                      scroll={previewScroll}
+                      html={rendered.html}
+                      onClose={closeReadSearch}
+                    />
+                  )}
                   {rendering && (
                     <div className={styles.renderStatus} role="status">
                       正在排版…
@@ -951,6 +976,7 @@ export function App() {
                   )}
                   <div
                     ref={previewScroll}
+                    tabIndex={0}
                     className={styles.previewScroll}
                     onScroll={(event) => {
                       if (
@@ -1022,7 +1048,7 @@ export function App() {
               <span>{document.eol}</span>
             </>
           )}
-          <span className={styles.version}>墨页 0.2.4</span>
+          <span className={styles.version}>墨页 0.3.0</span>
         </div>
       </footer>
       {message && (
@@ -1063,7 +1089,7 @@ export function App() {
                 replaceDocument(documentsRef.current.find((d) => d.id === value.activeId) ?? null);
                 setRecovery(null);
                 setMode('edit');
-                notify('已恢复上次草稿。请确认后保存。');
+                notify(['已恢复上次草稿。请确认后保存。', ...value.issues.slice(0, 3)].join(' '));
               })
             }
           >
@@ -1074,7 +1100,7 @@ export function App() {
             disabled={busy}
             onClick={() =>
               void run(async () => {
-                unwrap(await window.desktop.restoreRecovery(false));
+                acceptOpened(unwrap(await window.desktop.restoreRecovery(false)));
                 setRecovery(null);
               })
             }

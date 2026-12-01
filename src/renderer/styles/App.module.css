@@ -235,6 +235,11 @@
   border-radius: 5px;
   overflow-wrap: anywhere;
 }
+.sidebar nav button[aria-current='location'] {
+  box-shadow: inset 2px 0 var(--accent);
+  font-weight: 600;
+}
+.sidebar nav button[aria-current='location'],
 .sidebar nav button:hover {
   background: var(--accent-soft);
   color: var(--accent);
@@ -450,7 +455,37 @@
 .previewScroll {
   overflow: auto;
   flex: 1;
-  scroll-behavior: smooth;
+}
+.readSearch {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.readSearch input {
+  width: min(240px, 50%);
+  padding: 3px 6px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.readSearch span {
+  min-width: 44px;
+  text-align: center;
+  color: var(--muted);
+}
+.readSearch button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+}
+.readSearch button:hover:enabled {
+  background: var(--accent-soft);
 }
 .resizer {
   width: 5px;

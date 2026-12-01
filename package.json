@@ -1,6 +1,6 @@
 {
   "name": "moyan-markdown",
-  "version": "0.2.4",
+  "version": "0.3.0",
   "description": "墨页 · 离线 Markdown 阅读编辑器",
   "author": "Moyan",
   "private": true,
@@ -23,7 +23,7 @@
     "appId": "local.moyan.markdown",
     "productName": "墨页",
     "directories": {
-      "output": "release/0.2.4"
+      "output": "release/0.3.0"
     },
     "files": [
       "out/**/*",

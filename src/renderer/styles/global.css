@@ -73,6 +73,10 @@ button {
 ::selection {
   background: #7493ed40;
 }
+::highlight(moyan-find) {
+  color: #261a00;
+  background-color: #ffd16a;
+}
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;

@@ -56,13 +56,13 @@ export interface TabMenuAction {
 }
 export interface Bootstrap {
   preferences: Preferences;
-  workspace: WorkspaceData;
+  workspace: OpenResult;
   recovery: { names: string[] } | null;
 }
 export type Result<T> = { ok: true; data: T } | { ok: false; error: string };
 export interface DesktopAPI {
   bootstrap(): Promise<Result<Bootstrap>>;
-  restoreRecovery(restore: boolean): Promise<Result<WorkspaceData>>;
+  restoreRecovery(restore: boolean): Promise<Result<OpenResult>>;
   newDocument(): Promise<Result<DocumentData | null>>;
   openDocument(): Promise<Result<OpenResult>>;
   openDroppedFiles(files: File[]): Promise<Result<OpenResult>>;

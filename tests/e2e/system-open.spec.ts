@@ -80,6 +80,135 @@ test.afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
+test('重启恢复标签顺序和活动页，读取最新正文并跳过失效文件', async () => {
+  const files = ['甲.md', '乙.md', '移走.md', '关闭.md'].map((name) => path.join(root, name));
+  for (const file of files) await writeFile(file, '# ' + path.basename(file));
+  await launch(files);
+  await expect(page.getByRole('tab')).toHaveCount(4);
+  await page.getByRole('button', { name: '关闭 关闭.md' }).click();
+  await page.keyboard.press('Control+n');
+  await expect(page.getByRole('tab', { name: '未命名.md' })).toBeVisible();
+  await page.getByRole('tab', { name: '甲.md' }).click();
+  await application!.close();
+  await writeFile(files[0], '# 外部更新');
+  await rm(files[2]);
+  await launch();
+  await expect(page.getByRole('tab')).toHaveText(['甲.md', '乙.md', '未命名.md']);
+  await expect(page.getByRole('tab', { name: '甲.md' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('article h1')).toHaveText('外部更新');
+  await expect(page.getByRole('status').filter({ hasText: '移走.md' })).toBeVisible();
+  await application!.close();
+  await launch([files[1]]);
+  await expect(page.getByRole('tab')).toHaveCount(3);
+  await expect(page.getByRole('tab', { name: '乙.md' })).toHaveAttribute('aria-selected', 'true');
+});
+
+test('会话与同文件草稿合并，退出放弃修改后恢复磁盘内容，关闭标签后保持关闭', async () => {
+  const first = path.join(root, '保留.md');
+  const second = path.join(root, '草稿.md');
+  await writeFile(first, '# 保留');
+  await writeFile(second, '# 磁盘');
+  await launch([first, second]);
+  await expect(page.getByRole('tab')).toHaveCount(2);
+  await application!.close();
+  const store = new DocumentStore(env.MOYAN_TEST_DATA);
+  const file = await store.load(second);
+  store.update(file.id, '# 恢复的修改', 1);
+  await store.flushRecovery();
+  await launch();
+  await page.getByRole('button', { name: '恢复草稿', exact: true }).click();
+  await expect(page.getByRole('tab')).toHaveText(['保留.md', '草稿.md']);
+  await expect(page.getByRole('textbox', { name: 'Markdown 源码编辑器' })).toContainText(
+    '恢复的修改',
+  );
+  await application!.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
+  });
+  await application!.close();
+  await launch();
+  await expect(page.getByRole('tab')).toHaveCount(2);
+  await expect(page.locator('article h1')).toHaveText('磁盘');
+  await expect(page.locator('footer')).toContainText('已保存');
+  await page.getByRole('button', { name: '关闭 草稿.md' }).click();
+  await page.getByRole('button', { name: '关闭 保留.md' }).click();
+  await expect(page.getByRole('tab')).toHaveCount(0);
+  await application!.close();
+  await launch();
+  await expect(page.getByRole('button', { name: '新建文档', exact: true })).toBeEnabled();
+  await expect(page.getByRole('tab')).toHaveCount(0);
+});
+
+test('原模式查找排版文字、循环定位及编辑源码', async () => {
+  const file = path.join(root, '查找.md');
+  await writeFile(file, '# [标题](https://example.org)\n\n正文**关键**词与正文关键词');
+  await launch([file]);
+  await expect(page.locator('article strong')).toHaveText('关键');
+  await page.keyboard.press('Control+f');
+  const bar = page.getByRole('search', { name: '阅读查找' });
+  const input = bar.getByRole('textbox');
+  await expect(input).toBeFocused();
+  await input.fill('正文关键词');
+  await expect(bar).toContainText('1 / 2');
+  const selectedText = () =>
+    page.evaluate(() => {
+      const match = CSS.highlights.get('moyan-find');
+      return match ? String([...match][0]) : '';
+    });
+  await expect.poll(selectedText).toBe('正文关键词');
+  await input.press('Shift+Enter');
+  await expect(bar).toContainText('2 / 2');
+  await input.press('Enter');
+  await expect(bar).toContainText('1 / 2');
+  await input.fill('https://example.org');
+  await expect(bar).toContainText('无匹配');
+  await input.press('Escape');
+  await expect(bar).toBeHidden();
+  await expect(page.getByRole('region', { name: 'Markdown 编辑区' })).toBeHidden();
+  await expect(page.locator('footer')).toContainText('已保存');
+  for (const mode of ['编辑', '分屏']) {
+    await page.getByRole('button', { name: mode, exact: true }).click();
+    await page.keyboard.press('Control+f');
+    const search = page.locator('.cm-search input[name="search"]');
+    await expect(search).toBeFocused();
+    await search.fill('example.org');
+    await search.press('Enter');
+    await search.press('Escape');
+    await expect(page.locator('footer')).toContainText('已保存');
+  }
+});
+
+test('阅读与分屏按滚动位置跟随目录，支持上下滚动和标签切换', async () => {
+  const file = path.join(root, '长文.md');
+  const other = path.join(root, '短文.md');
+  await writeFile(
+    file,
+    ['开头', '中段', '结尾']
+      .map((name) => '## ' + name + '\n\n' + '一段正文。\n\n'.repeat(32))
+      .join('\n'),
+  );
+  await writeFile(other, '# 另一篇');
+  await launch([other, file]);
+  const current = page.locator('nav [aria-current="location"]');
+  const pane = page.locator('article').locator('..');
+  for (const mode of ['阅读', '分屏']) {
+    await page.getByRole('button', { name: mode, exact: true }).click();
+    await expect(current).toHaveText('开头');
+    await page
+      .locator('article h2')
+      .nth(1)
+      .evaluate((node) => node.scrollIntoView({ behavior: 'instant' }));
+    await expect(current).toHaveText('中段');
+    await pane.evaluate((node) => node.scrollTo(0, node.scrollHeight));
+    await expect(current).toHaveText('结尾');
+    await page.getByRole('tab', { name: '短文.md' }).click();
+    await expect(current).toHaveText('另一篇');
+    await page.getByRole('tab', { name: '长文.md' }).click();
+    await expect(current).toHaveText('结尾');
+    await pane.evaluate((node) => node.scrollTo(0, 0));
+    await expect(current).toHaveText('开头');
+  }
+});
+
 test('系统打开：首次启动读取中文空格路径及多个 Markdown 文件', async () => {
   const a = path.join(root, '中文 空格 #1.md');
   const b = path.join(root, '第二份.MARKDOWN');
